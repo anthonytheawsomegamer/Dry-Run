@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dry Run: SPY and QQQ bot desk</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#080d15;color:#e3eaf3;font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1300px;margin:auto;padding:16px}h1{margin:0;font-size:28px}h2{font-size:18px;margin:0 0 6px}
+p{margin:4px 0;color:#8b9bb0}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px}
+.card{background:#111a28;border:1px solid #243349;border-radius:10px;padding:14px;margin-top:12px;min-width:0}
+.lead{border-color:#f5c04a;box-shadow:0 0 24px #f5c04a33}
+button,input,select{font:inherit;color:inherit;background:#111a28;border:1px solid #2d405a;border-radius:8px;padding:8px 14px}
+button{cursor:pointer}button[aria-pressed=true]{background:#5b9dff;border-color:#5b9dff;color:#06101f;font-weight:700}
+.big{font-size:28px;font-weight:700;display:block;border-radius:6px}
+.up{color:#2ecc8f}.down{color:#ff6b75}
+.fu{animation:fu 1s}.fd{animation:fd 1s}@keyframes fu{from{background:#2ecc8f66}}@keyframes fd{from{background:#ff6b7566}}
+.chart{height:460px}
+</style>
+</head>
+<body>
+<main>
+<h1>Dry Run</h1>
+<p>SPY and QQQ bot desk. Bots trade practice money at estimated option prices. Not financial advice.</p>
+<div class="row card">
+  <div>SPY<span class="big" id="SPY">—</span><span id="cSPY"></span></div>
+  <div>QQQ<span class="big" id="QQQ">—</span><span id="cQQQ"></span></div>
+</div>
+<nav class="row card"><button data-tab="bots" aria-pressed="true">Bots</button><button data-tab="charts" aria-pressed="false">Live charts</button><button data-tab="calls" aria-pressed="false">Calls or puts</button></nav>
+<section id="bots">
+  <div class="card"><h2>Leaderboard</h2><p><label>Bot password <input id="pw" type="password"></label> <span id="msg" role="status"></span></p></div>
+  <div id="list" class="grid"></div>
+</section>
+<section id="charts" hidden>
+  <div class="card"><label>Candle interval <select id="iv"><option value="1">1 minute</option><option value="5" selected>5 minutes</option><option value="15">15 minutes</option><option value="60">1 hour</option><option value="D">1 day</option></select></label></div>
+  <div class="grid"><div class="card chart" id="tvSPY"></div><div class="card chart" id="tvQQQ"></div></div>
+</section>
+<section id="calls" hidden>
+  <div class="card"><h2>Calls or puts today</h2><p>Chance means the model’s odds that an at-the-money option expiring today, bought now, is worth more than you paid at the close. The lean comes from three trend signals and has not been tested for accuracy.</p></div>
+  <div id="pred" class="grid"></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),last={};
+const usd=n=>"$"+n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+const get=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw r.status;return r.json()};
+async function prices(){
+  for(const s of["SPY","QQQ"])try{
+    const d=await get("/api/quote?symbol="+s),el=$(s);if(!d.c)continue;
+    el.textContent=usd(d.c);
+    if(last[s]&&d.c!==last[s]){el.classList.remove("fu","fd");void el.offsetWidth;el.classList.add(d.c>last[s]?"fu":"fd")}
+    last[s]=d.c;
+    $("c"+s).innerHTML=`<span class="${d.d<0?"down":"up"}">${d.d<0?"▼":"▲"} ${Math.abs(d.d||0).toFixed(2)} (${Math.abs(d.dp||0).toFixed(2)}%)</span>`;
+  }catch(e){}
+}
+async function bots(id){
+  try{
+    const list=await get("/api/bots"+(id?"?id="+id:""),id?{method:"POST",headers:{"x-bot-password":$("pw").value}}:{});
+    if(id)$("msg").textContent="";
+    list.sort((a,b)=>b.value-a.value);
+    $("list").innerHTML=list.map((b,i)=>{const g=b.value-100000,lead=!i&&g>0;return`<div class="card ${lead?"lead":""}"><h2>${lead?"🏆":"#"+(i+1)} ${b.name}</h2><span class="big ${g<0?"down":"up"}">${g<0?"−":"+"}${usd(Math.abs(g))}</span><p>Value ${usd(b.value)}. ${b.trades?`Win rate ${Math.round(100*b.wins/b.trades)}% of ${b.trades}`:"No closed trades yet"}.</p><p>${b.rule}.</p><p><button data-id="${b.id}" aria-pressed="${b.on}">${b.on?"On: turn off":"Off: turn on"}</button></p>${b.log.map(x=>`<p>${x}</p>`).join("")}</div>`}).join("");
+  }catch(e){$("msg").textContent=e===403?"Wrong password, or BOT_PASSWORD is not set.":"Can’t reach the bots."}
+}
+async function predict(){
+  try{
+    const list=await get("/api/predict"),word=v=>v>0?"▲ calls":v<0?"▼ puts":v===0?"neutral":"not enough data";
+    $("pred").innerHTML=list?list.map(p=>`<div class="card"><h2>${p.sym} ${p.k} strike</h2><span class="big ${p.lean==="Calls"?"up":p.lean==="Puts"?"down":""}">${p.lean}</span><p>Call chance: <b>${p.call}%</b>. Put chance: <b>${p.put}%</b>.</p>${p.signals.map(s=>`<p>${s[0]}: ${word(s[1])}</p>`).join("")}</div>`).join(""):'<div class="card">Predictions appear while the market is open, 9:30 AM to 4 PM ET.</div>';
+  }catch(e){$("pred").textContent="Can’t reach predictions."}
+}
+function charts(){
+  for(const[s,x]of[["SPY","AMEX"],["QQQ","NASDAQ"]]){
+    const sc=document.createElement("script");sc.src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
+    sc.text=JSON.stringify({symbol:x+":"+s,interval:$("iv").value,timezone:"America/New_York",theme:"dark",autosize:true,withdateranges:true});
+    const box=document.createElement("div");box.className="tradingview-widget-container";box.style.height="100%";
+    box.innerHTML='<div class="tradingview-widget-container__widget" style="height:100%"></div>';box.append(sc);$("tv"+s).replaceChildren(box);
+  }
+}
+let drawn=false;
+document.querySelector("nav").onclick=e=>{
+  const t=e.target.dataset.tab;if(!t)return;
+  for(const b of document.querySelectorAll("nav button")){b.setAttribute("aria-pressed",b.dataset.tab===t);$(b.dataset.tab).hidden=b.dataset.tab!==t}
+  if(t==="charts"&&!drawn){drawn=true;charts()}
+};
+$("iv").onchange=charts;
+$("list").onclick=e=>{if(e.target.dataset.id)bots(e.target.dataset.id)};
+const all=()=>{prices();bots();predict()};all();setInterval(all,15000);
+</script>
+</body>
+</html>
